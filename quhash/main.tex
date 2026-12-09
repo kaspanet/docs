@@ -1,0 +1,708 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype}
+\usepackage[margin=1.03in,top=0.88in,bottom=0.87in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{enumitem}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\definecolor{inkblue}{HTML}{244C66}
+\hypersetup{colorlinks=true,linkcolor=inkblue,citecolor=inkblue,urlcolor=inkblue,
+  pdftitle={QuHash: A Hash-Based Incremental Set Commitment},
+  pdfauthor={Ori Newman, Michael Sutton, and FreshAir08},
+  pdfsubject={A dynamic set commitment with bounded updates and a full opening}}
+\setlist[enumerate]{leftmargin=*,topsep=4pt,itemsep=2pt,parsep=0pt}
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}{Lemma}
+\newtheorem*{observation}{Observation}
+\newcommand{\Link}{\mathsf{link}}
+\newcommand{\Root}{\mathsf{root}}
+\newcommand{\Decode}{\mathsf{decode}}
+\newcommand{\QuHash}{QuHash}
+\newcommand{\Nminus}{M}
+\newcommand{\subhead}[1]{\par\smallskip\noindent\textbf{#1.}\enspace}
+\raggedbottom
+\clubpenalty=8000
+\widowpenalty=8000
+
+\begin{document}
+\begin{center}
+  {\Large\bfseries QuHash: A Hash-Based Incremental Set Commitment\par}
+  \vspace{0.4em}
+  {Ori Newman \qquad Michael Sutton \qquad FreshAir08\par}
+  \vspace{0.3em}
+  {\small \today\par}
+\end{center}
+\begin{abstract}
+  We present \QuHash{}, an incremental set commitment based on a
+  post-quantum collision-resistant hash function. \QuHash{} records insertions
+  and deletions in an authenticated queue. Each deletion discards obsolete entries at the
+  head and rotates surviving entries to the tail, inspecting at most six
+  entries. We prove that the queue holds at most \(2n\) entries for a current
+  set of size \(n\), even under repeated deletion and reinsertion.
+  Each update takes a constant number of hash
+  evaluations in the worst case. We apply the
+  construction to cryptocurrency node synchronization.
+\end{abstract}
+
+\section{Introduction}
+Consider a network in which several nodes keep copies of the same set of
+records. An update inserts or deletes one record.
+A new node can reconstruct the set by replaying every update, which can be
+expensive even when the current set is small. To speed up synchronization,
+the system can publish a short hash value, called a digest, for an
+authenticated checkpoint. The new node can download a snapshot from an
+untrusted peer, use the published digest to verify that the snapshot
+contains exactly the records present at the checkpoint, and start
+processing subsequent updates.
+
+Bellare, Goldreich, and Goldwasser study incremental hashing of ordered
+messages under block replacement~\cite[Sec.~3]{bgg94}. We study incremental
+set commitments under insertions and deletions. Our snapshots contain
+public data, so we require binding and leave hiding optional. A full
+opening lets a verifier recover the current set and resume updates.
+
+We will briefly review existing solutions to incremental set commitments:
+a most simple approach is to maintain a balanced Merkle tree over the current set,
+which allows for a logarithmic number of hash updates per insertion or deletion.
+Opening entails providing the \(n\) leaves of the tree in proper order, and verification rebuilds the tree.
+A merkle tree has the added advantage that it allows for logarithmic sized membership proofs~\cite[Sec.~4.1]{naor}.
+
+Constant time updates are known and used, albeit with relatively strong cryptographic assumptions.
+MuHash multiplies group elements and uses inverses for deletion, relying\footnote{Two sets with the same
+  MuHash group product have equal sums of discrete logarithms modulo the
+  group order. Knowing the logarithms still leaves the problem of finding
+  two such sets~\cite[Sec.~4.3 and App.~C]{muhash}.}
+on the quantum-vulnerable discrete logarithm assumption
+in the random-oracle model~\cite{muhash,clarke}. LtHash~\cite[Sec.~6.3]{muhash} adds vectors, with
+set collision resistance analyzed under the short integer solution
+assumption in the random-oracle model~\cite[App.~A]{lewi}. Recent work lowered the
+estimated collision cost for the published LtHash16
+parameters~\cite{lthashattack}.
+
+AdHash adds individual hashes modulo an integer~\cite[Sec.~5.1]{muhash}.
+Its collision resistance relies on the hardness of random modular
+weighted knapsack in the random-oracle model~\cite[Secs.~5.2--5.3]{muhash}.
+The assumption is that finding two distinct subsets of random residues
+with the same sum modulo that integer is hard for the chosen parameters.
+Wagner's generalized birthday algorithm can find collisions faster than
+generic birthday search for some AdHash parameters~\cite{wagner}.
+For fixed parameters, the set versions of MuHash, LtHash, and AdHash give
+digests that depend only on the current set. All three support updates
+from net insertions and deletions and can combine the digests of disjoint
+subsets.
+
+The dynamic accumulator of Camenisch and Lysyanskaya supports short
+membership witnesses under the also quantum-vulnerable strong RSA assumption~\cite{camenisch}.
+For a fixed initial value, its accumulator value is independent of the
+order of updates. It also supports net updates, using the trapdoor for
+deletions. To combine two subsets by exponentiation, one needs the
+product of one subset's representatives and the other subset's
+accumulator value.
+
+Our construction, \QuHash{}, foregoes short membership proofs or order independence in favor of rapid updates with only weak assumptions.
+It uses a constant number of hash evaluations
+and dictionary operations per update. Its binding proof relies on
+post-quantum collision resistance, which is also necessary for public,
+succinct two-opening binding.\footnote{A perfectly correct noninteractive
+commitment with public parameters and two-opening binding gives a
+collision-resistant hash family whenever its digests are shorter than its
+messages. Fix the committer's coins and use the digest as the hash output.
+Given two colliding messages, compute each commitment again with those
+coins and use the resulting private state to run the honest opening
+algorithm for each message. Correctness guarantees that both openings verify
+against the common digest.}
+For a set of size \(n\), the retained
+state and full opening use \(O(n)\) words. Producing an honest opening copies
+\(O(n)\) words. Verifying it uses \(O(n)\) hash evaluations and dictionary
+operations.
+
+\QuHash{} records set updates in a hash-linked queue. Its two endpoint
+hashes follow Devanbu and Stubblebine's design for authenticating FIFO
+operations~\cite[Sec.~4]{devanbu}. As in segment cleaning in a
+log-structured file system~\cite[Sec.~3.3]{lfs}, cleanup copies live
+records forward so that obsolete entries can be discarded. Each
+\QuHash{} deletion inspects at most six entries at the head. We prove
+that this budget keeps the queue at most \(2n\) entries long.
+A commitment to the endpoints and length lets a verifier authenticate
+the retained queue and resume updates.
+
+\section{Model and requirements}\label{sec:model}
+Two edit histories reaching the same set may yield different digests.
+Each digest binds the current set. An honest opening recovers the set and
+the state needed to resume updates.
+
+\subhead{Edit histories}
+Fix a security parameter \(\lambda\). For \(x\in\{0,1\}^\lambda\), we write
+\(+x\) for inserting \(x\) and \(-x\) for deleting \(x\). A history
+\(\eta\) is a sequence of such edits. Write \(S_\eta\) for the resulting
+set, with \(S_\varepsilon=\varnothing\) for the empty history. After
+\(\eta\), the edit \(+x\) is legal exactly when \(x\notin S_\eta\), and
+\(-x\) is legal exactly when \(x\in S_\eta\). A deleted element may be
+reinserted. Write \(\eta u\) for the history obtained by appending edit
+\(u\) to \(\eta\).
+
+\subhead{Incremental set commitments}
+Before the first edit, sample public parameters
+\(pp\leftarrow\mathsf{Setup}(1^\lambda)\). We leave \(pp\) implicit below.
+For fixed \(pp\), initialization and updates are public and deterministic.
+Write \(\sigma_\eta\) for the updater's state after history \(\eta\) and
+\(C_\eta\) for its public commitment. Initialization and each legal edit
+\(u\) return both values.
+\[
+  (\sigma_\varepsilon,C_\varepsilon)=\mathsf{Init}(),\qquad
+  (\sigma_{\eta u},C_{\eta u})=\mathsf{Update}(\sigma_\eta,u).
+\]
+
+\subhead{Correctness}
+The updater generates a full opening
+\(\pi_\eta=\mathsf{Open}(\sigma_\eta)\). Standard commitment
+verification returns an acceptance bit~\cite[Sec.~8.12]{bonehshoup}.
+Our verifier \(\mathsf{Verify}(C,\pi)\) returns the committed set
+and updater state on acceptance, and \(\bot\) on rejection.
+Our scheme in fact satisfies a stronger requirement described in Appendix~\ref{app:shared-continuation}: an honest opening of \(C_\eta\) lets
+a joining party continue from a shared commitment:
+for every legal history \(\eta\),
+\(\mathsf{Verify}(C_\eta,\pi_\eta)=(S_\eta,\widehat{\sigma})\) for some
+\(\widehat{\sigma}\). Starting from \(\widehat{\sigma}\) and from
+\(\sigma_\eta\), the commitments must agree after every prefix of any
+common legal continuation.
+
+
+\subhead{Efficiency}
+We seek a one-word digest and a constant worst-case number of fixed-size
+hash evaluations and dictionary operations per update. For \(n=|S_\eta|\),
+the updater's retained state and its full opening must each occupy
+\(O(n)\) words of \(O(\lambda)\) bits. Producing an honest opening must copy
+\(O(n)\) words. Verifying it and restoring the state must use \(O(n)\)
+hash evaluations and dictionary operations.
+
+\subhead{Computational binding}
+A quantum polynomial-time (QPT) adversary \(\mathcal{A}\) receives
+\(1^\lambda,pp\) and outputs \((C,\pi_0,\pi_1)\).
+It wins if \(\mathsf{Verify}(C,\pi_i)=(S_i,\widehat{\sigma}_i)\) for both
+\(i\in\{0,1\}\) and \(S_0\ne S_1\). We write
+\(\operatorname{Adv}^{\rm bind}_{\mathsf{QuHash}}(\mathcal{A})\) for the
+probability of this event over setup and the coins of \(\mathcal{A}\).
+This probability must be negligible in \(\lambda\) for every QPT
+adversary \(\mathcal{A}\).
+
+\begin{theorem}[QuHash]\label{thm:main}
+  Let \(H\) be a post-quantum collision-resistant hash family.
+  Each \QuHash{} commitment consists of one hash output and is
+  computationally binding.
+  Each insertion or deletion requires \(O(1)\)
+  fixed-size hash evaluations and \(O(1)\) dictionary operations in the
+  worst case. For a current set of size \(n\), the updater retains \(O(n)\)
+  words and the full opening consists of one hash value and at most \(2n\)
+  events. Producing an honest opening copies \(O(n)\) words. Verifying it
+  and restoring the state uses \(O(n)\) hash evaluations and dictionary
+  operations. Restoring from an honest opening recovers
+  the exact set and reproduces every future commitment on the same legal
+  continuation.
+\end{theorem}
+
+\section{The hash queue}\label{sec:queue}
+Setup of the scheme samples a public key for a post-quantum collision-resistant hash
+family with \(\lambda\)-bit outputs. Write \(H\) for the selected hash
+function.
+
+\subhead{Authenticating the two ends}
+We maintain an event queue, and the tail and head of a hash chain, authenticating a consecutive window of the event history.
+An append to the queue extends the tail of the hash chain. A pop discards the oldest event in the queue and
+moves the starting point (head) of the retained chain past that event.
+We store the retained events in a FIFO queue \(Q\), its length \(L\), and
+the endpoint hashes \(h,t\). Write \(\Vert\) for bit-string concatenation.
+An event \(e\) consists of a one-bit sign followed by a \(\lambda\)-bit
+element. When forming the root hash input, encode \(L\) as an unsigned
+\((\lambda+3)\)-bit integer. The space bound below ensures that this width
+suffices even immediately after an append.
+\[
+  \Link(s,e)=H(s\Vert e),\qquad
+  \Root(h,L,t)=H(h\Vert L\Vert t).
+\]
+Throughout, each concatenation uses fields of specified widths, so its
+field boundaries are unambiguous.
+
+Initially \(Q\) is empty, \(L=0\), and \(h=t=p_0=H(\varepsilon)\), where
+\(\varepsilon\) is the empty bit string. Appending \(e\) sets
+\(t\gets\Link(t,e)\) and increments \(L\). Popping \(e\) from the head sets
+\(h\gets\Link(h,e)\) and decrements \(L\).
+
+Thus \(h\) is the chain value immediately \emph{before} the first retained
+event. Hashing the retained events in order from \(h\) recovers \(t\)
+(Figure~\ref{fig:queue-endpoints}).
+
+\begin{figure}[ht]
+  \centering
+  \setlength{\unitlength}{1pt}
+  \begin{picture}(330,108)
+    \put(0,64){\makebox(87,22)[l]{Before the pop}}
+    \put(104,64){\framebox(48,22){\(+a\)}}
+    \put(152,64){\framebox(48,22){\(+b\)}}
+    \put(200,64){\framebox(48,22){\(+c\)}}
+    \put(248,64){\framebox(48,22){\(+d\)}}
+    \put(104,99){\makebox(0,0){\(h=p_0\)}}
+    \put(296,99){\makebox(0,0){\(t=p_4\)}}
+    \put(104,93){\vector(0,-1){7}}
+    \put(296,93){\vector(0,-1){7}}
+
+    \put(0,9){\makebox(87,22)[l]{After the pop}}
+    \put(152,9){\framebox(48,22){\(+b\)}}
+    \put(200,9){\framebox(48,22){\(+c\)}}
+    \put(248,9){\framebox(48,22){\(+d\)}}
+    \put(152,44){\makebox(0,0){\(h=p_1\)}}
+    \put(296,44){\makebox(0,0){\(t=p_4\)}}
+    \put(152,38){\vector(0,-1){7}}
+    \put(296,38){\vector(0,-1){7}}
+  \end{picture}
+  \caption{Each box is one retained queue event. Popping \(+a\) removes
+    the first box and advances the head to \(p_1=\Link(p_0,+a)\).
+    The tail stays at \(p_4\). From the new head, hashing \(+b,+c,+d\)
+    in order still gives \(p_4\).}
+  \label{fig:queue-endpoints}
+\end{figure}
+
+Initialization and each completed update return the state and its
+commitment \(C=\Root(h,L,t)\).
+
+\subhead{Update rule}
+We additionally maintain a dictionary \(\Nminus[x]\) counting the minus events for \(x\)
+currently in \(Q\). Appending a minus increments its count, and popping it from the queue
+decrements the count. A missing key has count zero. Remove a key when its
+count reaches zero.
+
+Below we describe how the queue itself is maintained under insertions and deletions of elements:
+
+\begin{enumerate}[midpenalty=10000]
+  \item \textbf{Insert \(x\).} Append \(+x\) to the queue's tail.\footnote{A simpler variant
+          could also run the same cleanup described in deletion after each insertion, at the cost of
+          additional work per insertion.}
+  \item \textbf{Delete \(x\).} Append \(-x\) to the queue's tail and set \(k=\min(6,L)\) once,
+        using the length after the append. In each of \(k\) steps, pop one head
+        event. If it is \(+y\) and \(\Nminus[y]=0\), append it at the tail.
+        Otherwise discard it. Figure~\ref{fig:queue-deletion} shows a deletion.
+\end{enumerate}
+
+Six inspections keep the queue length at most \(2n\) for a set of size
+\(n\) (Lemma~\ref{lem:space}). This is the smallest integer budget that
+bounds the queue length in terms of \(n\) alone.\footnote{With five
+  inspections, a singleton set can have an arbitrarily long queue. With
+  six, the ratio \(L/n\) can approach two. Appendix~\ref{app:queue-analysis}
+  gives the sharp bound for every integer budget.}
+
+\begin{figure}[ht]
+  \centering
+  \setlength{\unitlength}{1pt}
+  \begin{picture}(344,125)
+    \put(0,101){\makebox(120,20)[l]{Before deleting \(b\)}}
+    \put(128,101){\framebox(39,20){\(+a\)}}
+    \put(167,101){\framebox(39,20){\(+b\)}}
+    \put(206,101){\framebox(39,20){\(+c\)}}
+    \put(245,101){\framebox(39,20){\(+d\)}}
+
+    \put(0,69){\makebox(120,20)[l]{After appending \(-b\)}}
+    \put(128,69){\framebox(39,20){\(+a\)}}
+    \put(167,69){\framebox(39,20){\(+b\)}}
+    \put(206,69){\framebox(39,20){\(+c\)}}
+    \put(245,69){\framebox(39,20){\(+d\)}}
+    \put(284,69){\framebox(39,20){\(-b\)}}
+
+    \put(0,37){\makebox(120,20)[l]{After two inspections}}
+    \put(128,37){\framebox(39,20){\(+c\)}}
+    \put(167,37){\framebox(39,20){\(+d\)}}
+    \put(206,37){\framebox(39,20){\(-b\)}}
+    \put(245,37){\framebox(39,20){\(+a\)}}
+
+    \put(0,5){\makebox(120,20)[l]{After cleanup}}
+    \put(128,5){\framebox(39,20){\(+a\)}}
+    \put(167,5){\framebox(39,20){\(+c\)}}
+    \put(206,5){\framebox(39,20){\(+d\)}}
+  \end{picture}
+  \caption{Deleting \(b\) appends \(-b\) and sets the cleanup budget to
+    five inspections. The first two rotate \(+a\) to the tail and discard
+    \(+b\) because \(-b\) is still queued. Cleanup then proceeds to rotate \(+c\)
+    and \(+d\) and discards \(-b\).}
+  \label{fig:queue-deletion}
+\end{figure}
+
+\subhead{Live and obsolete plus events}
+A plus event \(+x\) is \emph{live} if no \(-x\) follows it in the current
+queue, and \emph{obsolete} otherwise.
+
+\par\smallskip\noindent\begin{minipage}{\linewidth}
+  \textbf{Reinsertion.}\enspace
+  Suppose the occurrences of \(x\) still in the queue are
+  \[
+    \underbrace{+x}_{\text{obsolete}}\ ,\qquad
+    -x\ ,\qquad
+    \underbrace{+x}_{\text{live}} .
+  \]
+  Other elements may occur between them. A test of current set membership
+  would retain the first plus because \(x\) is live again. The intervening
+  deletion identifies that first insertion as obsolete.
+\end{minipage}\par
+
+More generally, each element's signs alternate, and it is live exactly when
+its last sign is plus. This holds for an empty queue. A legal update
+appends the opposite sign if any signs for that element remain.
+Popping a minus or a plus with a later minus preserves the decoded set.
+A head plus with no later minus is the only remaining occurrence of that
+element, so rotating it preserves the invariant. The first retained sign
+of an element may be a minus.
+
+\subhead{Generating and processing openings}
+\(\mathsf{Open}\) returns \((h,Q)\), with the events in head-to-tail
+order. Let \(\Decode(Q)\) contain the elements whose last sign is plus.
+Given \(C\) and an opening, \(\mathsf{Verify}\) parses the opening and
+rejects malformed fields, an unrepresentable length, or successive equal
+signs in any element's subsequence. Starting with \(t=h\), the verifier
+sets \(t\gets\Link(t,e)\) for each event \(e\) in head-to-tail order.
+The same scan records each element's last sign. Set \(S=\Decode(Q)\) and
+\(L=|Q|\). Check that
+\[
+  \Root(h,L,t)=C .
+\]
+On acceptance, \(\mathsf{Verify}\) returns \(S\) and the state consisting
+of the queue, endpoints, length, and minus counts. It can count the
+minus events in the same scan used to check the commitment.
+
+\section{Analysis}\label{sec:bounds}
+Call a deletion \emph{active} while its minus event remains in the queue.
+
+\begin{observation}[Active deletions and queue length]
+  Let \(n\) be the number of live elements and \(d\) the number of active
+  deletions. Then the queue length satisfies \(L\leq n+2d\).
+\end{observation}
+\noindent
+By the sign invariant, each of the \(n\) live elements contributes exactly
+one live plus event. The \(d\) active deletions contribute \(d\) minus events.
+In each element's alternating subsequence, every obsolete plus is
+immediately followed by a distinct minus. Thus there are at most \(d\)
+obsolete plus events.
+
+\begin{lemma}[Queue length]\label{lem:space}
+  Starting from the empty queue, after any sequence of legal updates the
+  queue length \(L\) satisfies \(L\leq 2n\), where \(n\) is the current
+  set size.\footnote{Appendix~\ref{app:budget-general} gives the coefficient
+    for other cleanup budgets. Appendix~\ref{app:budget-average} bounds the
+    time-average length when honest deletions select uniformly.}
+\end{lemma}
+\begin{proof}
+  We use strong induction on the number of updates. The empty queue satisfies
+  the bound. Let \(d\) be the current number of active deletions. By the
+  observation above, it suffices to show \(2d\leq n\), which holds if \(d=0\).
+
+  For \(d>0\), take the first minus from the head of the current queue.
+  Write \(L'\) and \(n'\) for the queue length and set size just
+  before appending this minus. Every later minus is still behind it, so
+  exactly \(d\) deletions have occurred since then. Two bounds follow.
+  \begin{itemize}[nosep]
+    \item \(6d\leq L'\). Each deletion either scans six entries ahead of
+      the minus or reaches and discards it. Only the original \(L'\) entries
+      could be scanned ahead of it, each at most once, since all appends
+      and rotations go to the tail. If \(L'<6d\), the minus would have
+      been discarded.
+    \item \(n\geq n'-d\). Starting from \(n'\) live elements, the \(d\)
+      deletions removed one each, and any insertions increased the set size.
+  \end{itemize}
+  Combining these bounds with the induction hypothesis \(L'\leq 2n'\) gives
+  \[
+    6d\leq L'\leq 2n'\leq 2(n+d).
+  \]
+  Rearranging gives \(2d\leq n\), as required.
+\end{proof}
+
+\begin{proof}[Proof of Theorem~\ref{thm:main}]
+  \emph{Correctness and continuation (Appendix~\ref{app:shared-continuation}).}
+  By the sign invariant in Section~\ref{sec:queue}, an honest queue decodes to
+  the current set. The endpoint invariant ensures that the reconstructed
+  tail and the queue length reproduce the commitment. State restoration
+  recovers the updater's exact queue and endpoints. Since the minus counts are determined by the
+  queue, the deterministic update rule produces the same commitments on
+  every legal continuation.
+
+  \emph{Binding.} Section~\ref{sec:security} reduces computational
+  binding to post-quantum collision resistance of \(H\).
+
+  \emph{Costs.} An insertion appends one event. A deletion appends one event
+  and pops at most six, each with at most one further append. Each endpoint
+  operation takes one link hash and a constant number of dictionary operations.
+  Returning the commitment takes one root hash. The minus-count index has at
+  most \(L\) keys and every count is at most \(L\). With a linear-space
+  dictionary, the queue, index, and optional live-set dictionary occupy
+  \(O(L)\) words of \(O(\lambda)\) bits. Producing an opening copies \(L\)
+  events and one hash. Verification with state restoration uses \(L\) link
+  hashes, one root hash, and \(O(L)\) dictionary operations. The queue
+  length bound gives the claimed bounds for the current \(n\).
+\end{proof}
+
+\subhead{Exact update costs}
+A deletion inspecting \(k\) entries and retaining \(r\) uses
+\(1+k+r\leq 13\) link hashes. Storing the chain value after each entry
+costs one extra word per entry and lets a pop advance the head by reading
+that value. The count then falls to \(1+r\leq 7\). Both bounds are attained
+by inserting seven distinct elements and deleting the seventh. Each update
+also evaluates one root hash to return the commitment.
+Dictionary running time depends on the implementation.
+
+\section{Reduction to collision resistance}\label{sec:security}
+\subhead{Extracting a collision}
+Given two distinct openings \((h_0,Q_0)\) and \((h_1,Q_1)\) that both
+verify against the same commitment \(C\), the following algorithm finds
+a collision in \(H\). For each \(i\in\{0,1\}\), compute the chain from
+\(h_i\) through \(Q_i\), retaining the intermediate hashes. Let
+\(L_i=|Q_i|\) and \(t_i\) be the resulting tail.
+
+\paragraph{Equal lengths.}
+Suppose \(L_0=L_1\). If either endpoint differs, the two root inputs
+\(h_i\Vert L_i\Vert t_i\) are distinct and both hash to \(C\), giving a
+collision. Otherwise the endpoints agree. Starting from the common
+tail, compare the links backwards. At each step the link outputs agree.
+If their inputs differ, they give a collision. If the inputs agree, the
+fixed field widths give the same event and preceding hash, so the scan
+can continue. The chains have the same length, so if every link agrees,
+the openings are identical, contrary to the premise.
+
+\paragraph{Different lengths.}
+Consider a chain starting at \(h\). Prepending a nonempty cycle from
+\(h\) back to \(h\) would make the chain longer while preserving both
+endpoints. The backward scan would match every link of the original
+chain and stop before comparing any link in the cycle. Collision
+resistance alone cannot rule this out. For instance, a single link
+\(\Link(h,e)=h\) forms a cycle without exhibiting two distinct hash
+inputs with the same output. Including the length in the root input
+distinguishes the two chains. Whenever \(L_0\ne L_1\), the inputs
+\(h_0\Vert L_0\Vert t_0\) and \(h_1\Vert L_1\Vert t_1\) are distinct.
+Since both hash to \(C\), they give a collision.
+
+\subhead{Computational binding}
+Given a public challenge key \(k\) for \(H\), the collision finder
+\(\mathcal{B}\) sets the QuHash public parameters to use \(H_k\) and runs
+\(\mathcal{A}\) on \(1^\lambda\) and those parameters. This gives
+\(\mathcal{A}\) the same setup distribution as in the binding game.
+The finder parses the two opening frames and applies the extraction
+above whenever both parse. If \(\mathcal{A}\) wins, its two accepted
+openings of the same commitment give different sets, hence distinct
+pairs \((h,Q)\), and the finder outputs a collision. Thus
+\[
+  \operatorname{Adv}^{\rm bind}_{\mathsf{QuHash}}(\mathcal{A})
+  \leq \operatorname{Adv}^{\rm coll}_H(\mathcal{B}).
+\]
+The finder runs \(\mathcal{A}\) once. Parsing is linear in the frame
+lengths, and extraction processes \(O(L_0+L_1)\) links. The adversary
+must output the opening frames explicitly, so if \(\mathcal{A}\) is QPT
+their total length is polynomial in \(\lambda\).
+Each link takes polynomial time to process, so the finder is also QPT.
+Post-quantum collision resistance therefore makes the binding advantage
+negligible.
+
+\subhead{Resuming after verification}
+An attacker might try to supply an accepted opening of an honestly
+generated commitment that causes a verifier to diverge on later legal
+updates. This is the adversarial counterpart to the honest-opening
+requirement in Appendix~\ref{app:shared-continuation}. Any distinct
+accepted opening yields a collision when paired with the honest opening,
+even if both openings recover the same set. By correctness, resuming
+from the state recovered by an honest opening gives the same commitment
+after every subsequent legal edit.
+
+\subhead{Generic collision bounds}
+For an ideal hash with \(\lambda\)-bit outputs, the probability of a
+collision among \(q\) distinct classical queries is at most
+\(\binom{q}{2}/2^\lambda\), counting verification queries. Generic
+collision finding with constant success takes order \(2^{\lambda/2}\)
+classical queries or \(2^{\lambda/3}\) quantum queries~\cite{zhandry}.
+For a 384-bit output, these bounds correspond to approximately \(2^{192}\)
+classical or \(2^{128}\) quantum queries.
+
+\section{Applications}
+
+\subsection{Cryptocurrency node synchronization}
+A cryptocurrency node can verify new spends using a snapshot of the ledger's
+unspent transaction outputs (UTXOs) at a checkpoint.
+Wuille~\cite{wuille} proposed using MuHash to maintain a rolling hash of
+Bitcoin's UTXO set. The Bitcoin Cash fast-sync proposal checks a downloaded
+snapshot against a digest bundled with the node software~\cite{bch}.
+Kaspa checks a snapshot against a commitment in the corresponding block
+header~\cite{kaspa}.
+Utreexo supports membership proofs for individual outputs being
+spent~\cite{utreexo}. We consider verification of the full snapshot.
+
+\subhead{Consensus ordering}
+Initialize the queue at an agreed checkpoint with one insertion per live record
+in a prescribed order. Consensus must also fix the order of subsequent updates.
+For example, each block may apply its validated net removals in outpoint order,
+followed by its net additions in outpoint order. Replaying intermediate
+transaction events can yield a different queue. Once the protocol fixes the
+initial state and the order, every node derives the same queue.
+
+\subhead{Snapshot transfer}
+For a UTXO with canonical serialization \(u\), including its outpoint,
+use \(x=H(u)\) as its queue element. A peer sends
+the queue opening and one full record per live digest. The joining node
+verifies the queue against the authenticated checkpoint commitment,
+hashes the supplied records, and requires exactly one match for each live
+digest, no extra records, and distinct live outpoints. It can then build
+the UTXO database and resume from the restored queue. Opening the same
+queue to different records for
+one live digest gives a record-hash collision. The download contains the
+live payload plus \(O(n)\) fixed-width words.
+
+A joining node can identify the live records by scanning \(Q\) from tail
+to head. Starting with an empty \(\Nminus\), it increments \(\Nminus[x]\)
+at each \(-x\). At \(+x\), the count is zero exactly when no later deletion
+of \(x\) occurs, so only then is the full record required. At the end of
+the scan, \(\Nminus\) is the minus-count index needed to resume updates.
+
+If the protocol guarantees that each outpoint can be created only once, a
+node can eliminate the separate minus-count index by consulting the UTXO
+set during cleanup. Store the outpoint with each insertion and apply the
+current spend to the UTXO set before cleanup begins. When cleanup reaches
+a plus event, rotate it to the tail if its outpoint is still present and
+discard it otherwise. A spent outpoint stays absent, so this lookup
+suffices. Cleanup discards minus events as it reaches them. On restoration,
+the verified live records supply the outpoints for live plus events, and
+the remaining plus events can be marked obsolete.
+
+\subsection{Secure update propagation}
+A service that changes its runtime configuration must distribute those
+changes to the machines that use it. As an example, in Facebook, subscribers could
+forward configuration updates to one another, reducing the load on the
+central distributor~\cite{facebooklad}. A subscriber catching up after
+being offline may receive many edits from a peer.
+
+Forwarding a signature for each individual update is possible,
+but the network and verification costs add up when a subscriber catches up on many missed updates.
+Facebook alleviates this, by maintaining an incremental commitment to the current configuration,
+and signing the digest and version number, so a subscriber can verify a
+batch using one signature~\cite[Secs.~3.2--3.3]{lewi}.
+
+The incremental commitment used by Facebook was LtHash16~\cite[Sec.~1.2]{lewi}.
+We suggest  that \QuHash{}  can be used for the same purpose, with weaker assumptions.
+We believe performance-wise, \QuHash{} should be similar to LtHash.
+
+The main tradeoff is that \QuHash{} uses more storage, but only linearly so in the size of the current configuration itself.
+A second disadvantage is that LtHash is more flexible: branching updates are possible,
+and so long as they reach the same resulting configuration, the path can be forgotten~\cite[Sec.~3.2]{lewi}.
+The published protocol models a single sequence of updates~\cite[Sec.~3.2]{lewi},
+but we remark that using \QuHash{} with branching updates would warrant some more bookkeeping.
+
+\begingroup
+\small
+\bibliographystyle{abbrv}
+\bibliography{references}
+\endgroup
+
+\appendix
+\section{Cryptographic definitions}\label{app:crypto-definitions}
+
+Let \(\lambda\) be the security parameter. A function
+\(\epsilon\colon\mathbb{N}\to[0,1]\) is negligible if, for every positive
+polynomial \(p\), there is a \(\lambda_0\) such that
+\(\epsilon(\lambda)<1/p(\lambda)\) for all
+\(\lambda\geq\lambda_0\)~\cite[Sec.~2.3]{bonehshoup}.
+A quantum polynomial-time (QPT) adversary is a uniform quantum
+algorithm that runs in time polynomial in \(\lambda\)~\cite[Sec.~2]{zhandrycollapsing}.
+
+\subsection{Incremental set commitments}\label{app:incremental}
+In standard commitment schemes, the deterministic verification algorithm
+takes a commitment, a claimed message, and opening information, and
+returns an acceptance bit~\cite[Sec.~8.12]{bonehshoup}.
+Updatable vector commitments add update algorithms and require honest
+openings to verify after a sequence of updates~\cite[Sec.~3]{catalanofiore}.
+
+An edit inserts an absent element or deletes a present element. A history
+\(\eta\) is legal if each edit is legal for the set produced by its
+predecessors, starting from \(S_\varepsilon=\varnothing\). Write \(S_\eta\)
+for the resulting set and \(\eta u\) for appending a legal edit \(u\).
+Sample public parameters \(pp\leftarrow\mathsf{Setup}(1^\lambda)\).
+Given \(pp\), write \(\sigma_\eta\) for the maintained state, \(C_\eta\)
+for its commitment, and \(\pi_\eta\) for an honest opening. The algorithms
+satisfy
+\[
+  \begin{aligned}
+    (\sigma_\varepsilon,C_\varepsilon) & = \mathsf{Init}(pp),                      &
+    (\sigma_{\eta u},C_{\eta u})       & = \mathsf{Update}(pp,\sigma_\eta,u),        \\
+    \pi_\eta                           & \leftarrow \mathsf{Open}(pp,\sigma_\eta), &
+    b                                  & = \mathsf{Verify}(pp,C,\pi)\in\{0,1\}.
+  \end{aligned}
+\]
+Initialization, updates, and verification are deterministic. A well-formed
+full opening \(\pi\) determines a set \(S(\pi)\). The verifier returns
+\(b=1\) on acceptance and \(b=0\) on rejection.
+
+\subhead{Perfect correctness after updates}
+For every generated \(pp\), every legal history \(\eta\), and every
+honestly generated opening \(\pi_\eta\),
+\[
+  S(\pi_\eta)=S_\eta
+  \qquad\text{and}\qquad
+  \mathsf{Verify}(pp,C_\eta,\pi_\eta)=1.
+\]
+Commitments are indexed by histories. Two histories that reach the
+same set may yield different commitments.
+
+\subhead{Computational binding}
+We adapt the two-opening binding experiment to full sets~\cite[Sec.~8.12]{bonehshoup}.
+Sample \(pp\leftarrow\mathsf{Setup}(1^\lambda)\) and let
+\(\mathcal{A}(1^\lambda,pp)\) output \(C,\pi_0,\pi_1\). It wins if
+\[
+  \mathsf{Verify}(pp,C,\pi_i)=1 \text{ for } i\in\{0,1\}
+  \qquad\text{and}\qquad
+  S(\pi_0)\ne S(\pi_1).
+\]
+Computational binding requires negligible win probability in \(\lambda\)
+for every QPT adversary.
+
+Hiding requires commitments to two messages chosen by the adversary to
+be computationally indistinguishable~\cite[Sec.~8.12]{bonehshoup}.
+QuHash authenticates public snapshots, so the model requires binding.
+
+\subsection{Continuing a shared commitment}\label{app:shared-continuation}
+When several parties maintain a shared commitment, a party that joins
+later needs a state from which it can apply subsequent edits.
+Rebuilding from the set can produce a different commitment.
+
+We therefore extend \(\mathsf{Verify}(pp,C,\pi)\) to return
+\((S(\pi),\widehat{\sigma})\) on acceptance and \(\bot\) on rejection.
+A successful result lets the receiving party continue from
+\((C,\widehat{\sigma})\). For an honest opening of \(C_\eta\),
+updating from \(\widehat{\sigma}\) along any legal
+continuation must succeed and produce the same commitment after each
+edit as updating from \(\sigma_\eta\).
+The correctness proof of Theorem~\ref{thm:main} establishes this
+requirement for QuHash.
+
+\subsection{Collision-resistant hash families}\label{app:collision-resistance}
+A hash family \(H\) consists of a probabilistic polynomial-time key
+generator \(\mathsf{Gen}\) and a deterministic polynomial-time
+evaluator~\cite[Sec.~8.1]{bonehshoup}. For each \(\lambda\) and key
+\(k\) in the support of \(\mathsf{Gen}(1^\lambda)\), write
+\(H_k\colon\mathcal{X}_\lambda\to\{0,1\}^{\ell(\lambda)}\) for the
+resulting function, where \(\mathcal{X}_\lambda\) is an efficiently
+recognizable input domain and \(\ell(\lambda)\) is the output length.
+
+\subhead{Collision game \(\mathsf{Coll}_{H,\mathcal{B}}(1^\lambda)\)}
+\begin{enumerate}[nosep]
+  \item The challenger samples a public hash key
+        \(k\leftarrow\mathsf{Gen}(1^\lambda)\) and gives \(1^\lambda\)
+        and \(k\) to \(\mathcal{B}\).
+  \item The adversary \(\mathcal{B}\) outputs two strings \(x_0,x_1\).
+  \item The game returns \(1\) if
+        \(x_0,x_1\in\mathcal{X}_\lambda\), \(x_0\ne x_1\), and
+        \(H_k(x_0)=H_k(x_1)\). Otherwise it returns \(0\).
+\end{enumerate}
+
+\subhead{Post-quantum collision resistance}
+The family \(H\) is post-quantum collision resistant if, for every QPT
+adversary \(\mathcal{B}\), the probability that \(\mathcal{B}\) wins,
+\[
+  \operatorname{Adv}^{\rm coll}_{H}(\mathcal{B};\lambda)
+  :=\Pr\!\left[\mathsf{Coll}_{H,\mathcal{B}}(1^\lambda)=1\right],
+\]
+is negligible in \(\lambda\)~\cite[Def.~1]{zhandrycollapsing}.
+
+\input{appendix-queue}
+\end{document}
