@@ -1,0 +1,207 @@
+\section{The sharp tradeoff between head inspections and queue length}\label{app:queue-analysis}
+
+With six inspections per deletion, Lemma~\ref{lem:space} bounds the
+queue length \(L\) by twice the current set size \(n\). We show
+that both constants are sharp. With five inspections, the queue can be
+arbitrarily long even when only one element remains. With six, the
+supremum of \(L/n\) over histories ending in a nonempty set is exactly
+two. We determine this supremum for every integer budget \(k\geq 6\).
+A seventh inspection lowers the worst-case bound from \(2n\) to about
+\(1.59n\). However, under the practical assumptions of a fixed set size
+and uniformly random deletions, the six-inspection rule already gives
+an expected average queue length of at most \(1.375n\). We also bound the average when an
+adversary chooses some of the deletions.
+
+\subsection{The space bound for every integer budget}\label{app:budget-general}
+
+Replace six by a fixed positive integer \(k\) in the cleanup rule.
+After appending a minus, inspect the
+first \(k\) entries, or the entire queue if it is shorter. Insertions
+still append one event. Start from the empty queue and allow the key
+universe to grow with the history. We prove the upper bound here.
+Section~\ref{app:budget-sharpness} constructs the histories that show
+why it is sharp and why five inspections fail.
+
+\begin{theorem}[Sharp cleanup threshold]\label{thm:budget}
+  For the fixed-budget FIFO rule, the following bounds hold.
+  \begin{enumerate}
+    \item If \(1\leq k\leq5\), then for every \(M\) some legal history
+      ends with \(n=1\) and \(L>M\).
+    \item If \(k\geq6\), every legal history satisfies
+      \[
+        L\leq c_k n,\qquad c_k=\frac{k-1-\sqrt{(k-3)^2-8}}{2}.
+      \]
+      For every \(\varepsilon>0\), legal histories with arbitrarily large
+      \(n\) attain \(L>(c_k-\varepsilon)n\).
+  \end{enumerate}
+\end{theorem}
+\begin{proof}[Proof of the upper bound]
+  Repeat the induction in Lemma~\ref{lem:space}, with \(c\) in place of
+  two. If there are no active deletions then \(L=n\). Otherwise, let \(d\)
+  be their number and let \(L',n'\) refer to the state just before the
+  first surviving minus was appended. Its survival gives
+  \[
+     kd\leq L'\leq c n'\leq c(n+d),
+     \qquad\text{so}\qquad (k-c)d\leq cn.
+  \]
+  Since \(L\leq n+2d\), the induction closes if
+  \(1+2c/(k-c)\leq c\). Equality gives
+  \(c^2-(k-1)c+k=0\). For \(k\geq6\) the smaller root is \(c_k\) and
+  satisfies \(1<c_k<k\).
+\end{proof}
+
+The seventh inspection lowers the worst-case ratio from \(2\) to about
+\(1.586\). The eighth brings it down to about \(1.438\)
+(Figure~\ref{fig:cleanup-budget}). As \(k\) grows, \(c_k=1+2/k+O(k^{-2})\).%
+\footnote{A rational budget \(b\geq 3+2\sqrt2\) can be implemented by
+  assigning deletion \(i\) exactly \(\lfloor ib\rfloor-\lfloor(i-1)b\rfloor\)
+  inspections, capped at the queue length. Over \(d\) consecutive deletions
+  the assigned total exceeds \(bd-1\). A surviving minus therefore gives
+  \(bd-1<L'\). The same induction gives \(L\leq c_b n+C\), where \(c_b\)
+  is the displayed root with \(k=b\). Taking \(C\geq 2/(b-c_b-2)\)
+  absorbs the rounding. For \(b=u/v\) in lowest terms, the commitment
+  must also bind the deletion count modulo \(v\) to resume the schedule.}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.76\linewidth]{figures/cleanup-budget.pdf}
+  \caption{The curve traces the coefficient \(c_k\) from
+    Theorem~\ref{thm:budget}, starting at \(k=3+2\sqrt{2}\).
+    Open circles mark integer budgets. At each such budget, \(c_k\) is
+    the sharp worst-case ratio \(L/n\).}
+  \label{fig:cleanup-budget}
+\end{figure}
+
+\subsection{Histories that force the bound}\label{app:budget-sharpness}
+
+One deletion strategy gives both lower bounds. Choose elements for
+deletion \emph{after} their live pluses have rotated to the tail.
+Each rotated plus and its new minus then lie behind the part of the
+queue being scanned. If every
+original live entry rotates during a pass over \(L\) entries, the pass
+takes about \(L/k\) deletions. The next queue then has about \(n+L/k\)
+entries for \(n-L/k\) live elements. This suggests that one pass sends
+the ratio \(r=L/n\) to
+\[
+   F_k(r)=\frac{k+r}{k-r}.
+\]
+Its fixed points solve the same quadratic that gives the upper bound.
+The following construction realizes the map in the limit using distinct
+keys for every insertion, even when some groups of \(k\) head entries
+contain no live entry to spend.
+
+\begin{lemma}\label{lem:queue-passes}
+  Start with \(r_0=1\) and set \(r_{j+1}=F_k(r_j)\) while \(r_j<k\).
+  For any fixed number of such passes, there are legal histories with
+  final \(n\) arbitrarily large and \(L/n\) arbitrarily close to \(r_j\).
+\end{lemma}
+\begin{proof}
+  Describe a queue by its pattern of live and obsolete entries. Start
+  with many copies of the one-entry live pattern. Suppose the current
+  queue consists of copies of a pattern of length \(w\) with \(a\) live
+  entries, where \(w<ka\). Fix a positive integer \(B\).
+  Divide the queue into groups of \(B\) batches, each batch containing
+  \(k\) copies of the pattern. Scanning a batch takes \(w\) deletions and
+  rotates all \(ka\) live entries if none is spent before its inspection.
+
+  At the start of each group, insert \(w\) fresh elements and use these
+  for the first batch's deletions. In each subsequent batch, delete the
+  first \(w\) live entries rotated by the preceding batch. All chosen
+  elements are live, and their entries are already behind the batch being
+  scanned. Each group therefore emits the same pattern. Its length and
+  live count are, respectively,
+  \[
+    w'=w+B(w+ka),\qquad a'=w+B(ka-w).
+  \]
+  Indeed, the tail receives \(w\) fresh pluses, \(Bw\) minuses and \(Bka\)
+  rotations. The fresh elements are spent, as are \(w\) of the rotations
+  from each batch except the last. The original queue has now been
+  fully scanned, leaving only the new repeated pattern.
+
+  With \(r=w/a\), the exact new ratio is
+  \[
+    \frac{w'}{a'}=
+    \frac{k+(1+1/B)r}{k-(1-1/B)r}
+    \ \longrightarrow\ F_k(r) \quad (B\to\infty).
+  \]
+  For \(j\) passes start with a multiple of \((kB)^j\) entries, so every
+  group is complete. For fixed \(j\), continuity gives convergence at
+  each of the \(j\) steps, and each strict inequality \(r_i<k\) needed
+  to take the next step holds for all sufficiently large \(B\).
+  Increasing the initial multiple scales the final population.
+\end{proof}
+
+\subhead{Five inspections}
+A deletion appends one minus and pops at most five entries, so it can
+shorten the queue by at most four. This is why we drive \(L/n\) above
+four before deleting down to one element. For \(k=5\), six iterations
+starting at \(1\) give
+\[
+  1,\quad \frac32,\quad \frac{13}{7},\quad \frac{24}{11},
+  \quad \frac{79}{31},\quad \frac{117}{38},\quad \frac{307}{73}>4.
+\]
+Thus one can reach \(L>(4+\varepsilon)n\) for arbitrarily large \(n\)
+and a fixed \(\varepsilon>0\). After \(n-1\) further deletions the queue
+has length at least
+\(L-4(n-1)>\varepsilon n+4\), with just one element left.
+For \(2\leq k<5\), on \([1,k-1]\) the function
+\(F_k\) exceeds its argument and has no fixed point, so its iterates
+eventually exceed \(k-1\). With \(k=1\) a deletion never shortens the queue.
+
+\subhead{Six or more inspections}
+For \(k\geq6\), \(F_k\) is increasing below \(c_k\), fixes \(c_k\), and
+satisfies \(F_k(r)>r\) for \(1\leq r<c_k\). The iterates from \(1\)
+therefore increase to \(c_k\), the first fixed point. By
+Lemma~\ref{lem:queue-passes}, no smaller leading coefficient can bound
+\(L\), even with an additive constant. In particular, the factor two in
+Lemma~\ref{lem:space} is asymptotically tight, and six is the smallest
+integer budget for which the current set size bounds the queue length.
+
+\subsection{Average queue length with six inspections}\label{app:budget-average}
+
+Lemma~\ref{lem:space} bounds the peak under arbitrary legal updates.
+Here we bound the expected time-average at fixed set size. The initial queue
+consists of exactly \(n\geq6\) live pluses. In each round, delete one element, run the six-inspection cleanup, and
+insert one fresh replacement for the same owner. An adversary owns a
+fraction \(f\) of the elements and may
+choose its deletions using the current queue. On every honest turn the
+deleted element is chosen uniformly among the \(H=(1-f)n\) honest live
+elements, conditional on the history. Let \(p\) be the expected fraction
+of adversarial turns in the first \(T\) rounds. Ownership and activity
+are separate parameters.
+
+\begin{theorem}\label{thm:average-load}
+  Write \(\overline L=T^{-1}\sum_{t=1}^T L_t\), where \(L_t\) is the
+  queue length after round \(t\). For every \(T\geq1\),
+  \[
+    \frac{\mathbb E[\overline L]}{n}
+       \leq \frac32-\frac{(1-p)(1-f)}8 .
+  \]
+  In particular, uniformly random deletions give an expected time-average
+  of at most \(11n/8\).\footnote{For \(10\%\) adversarial ownership and a
+    \(10\%\) expected share of deletions, the bound is \(1.39875n<1.4n\).}
+\end{theorem}
+\begin{proof}
+  A deletion makes two entries obsolete. If the queue has length \(L\)
+  just before the deletion and the spent plus is at rank \(r\) from the
+  head (starting at one), the entries have ranks \(r\) and \(L+1\).
+  Exactly six entries are inspected every round. Before removal, the plus
+  and minus respectively occupy
+  \(\lfloor(r-1)/6\rfloor\) and \(\lfloor L/6\rfloor\) end-of-round
+  samples, counting from this round. Until they are removed, both entries
+  advance six places per round because every append goes behind them.
+
+  An adversarial target has \(r-1\leq L\). On an honest turn the \(H\)
+  eligible pluses occupy distinct ranks. Even the last \(H\) ranks have
+  mean \(L-(H-1)/2\), so the conditional mean of \(r-1\) is at most
+  \(L-H/2\). Summing the two lifetimes over all deletions counts the total
+  obsolete occupancy. Lifetimes extending past round \(T\) only increase
+  this upper bound. Thus
+  \[
+    T(\mathbb E[\overline L]-n)
+       \leq \frac13\sum_{t=0}^{T-1}\mathbb E[L_t]
+              -\frac{(1-p)TH}{12}.
+  \]
+  Since \(L_0=n\leq L_T\), the sum on the right is at most
+  \(T\mathbb E[\overline L]\). Rearranging proves the claim.
+\end{proof}

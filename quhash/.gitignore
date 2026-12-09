@@ -1,0 +1,14 @@
+/build/
+/.lake/
+/lean/.lake/
+
+# LaTeX output written to the repository root
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+main.pdf
+*.synctex.gz
