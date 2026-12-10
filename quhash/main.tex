@@ -101,8 +101,7 @@ deletions. To combine two subsets by exponentiation, one needs the
 product of one subset's representatives and the other subset's
 accumulator value.
 
-Our construction, \QuHash{}, foregoes short membership proofs or order
-independence in favor of rapid updates with only weak assumptions.
+Our construction, \QuHash{}, foregoes short membership proofs or order independence in favor of rapid updates with only weak assumptions.
 It uses a constant number of hash evaluations
 and dictionary operations per update. Its binding proof relies on
 post-quantum collision resistance, which is also necessary for public,
@@ -128,10 +127,6 @@ records forward so that obsolete entries can be discarded. Each
 that this budget keeps the queue at most \(2n\) entries long.
 A commitment to the endpoints and length lets a verifier authenticate
 the retained queue and resume updates.
-
-We provide a machine-checked formalization of our results in Lean~4.\footnote{The
-  complete formalization is available at
-  \url{https://github.com/kaspanet/docs/tree/main/quhash/lean}.}
 
 \section{Model and requirements}\label{sec:model}
 Two edit histories reaching the same set may yield different digests.
