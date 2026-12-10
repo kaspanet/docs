@@ -1,6 +1,0 @@
-name = "quhash"
-version = "0.1.0"
-defaultTargets = ["QuHash"]
-
-[[lean_lib]]
-name = "QuHash"
